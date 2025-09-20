@@ -1,3 +1,4 @@
+using Azure;
 using Azure.AI.OpenAI;
 
 using JavaScriptEngineSwitcher.Extensions.MsDependencyInjection;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Rewrite;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using Miniblog.Core;
@@ -20,6 +22,7 @@ using WebMarkupMin.Core;
 
 using WilderMinds.MetaWeblog;
 
+using ContentProcessingService = Miniblog.Core.Services.ContentProcessingService;
 using IWmmLogger = WebMarkupMin.Core.Loggers.ILogger;
 using MetaWeblogService = Miniblog.Core.Services.MetaWeblogService;
 using WmmAspNetCoreLogger = WebMarkupMin.AspNetCoreLatest.AspNetCoreLogger;
@@ -37,10 +40,28 @@ builder.Services.Configure<BlogSettings>(builder.Configuration.GetSection("blog"
 builder.Services.TryAddSingleton<IHttpContextAccessor, HttpContextAccessor>();
 builder.Services.AddMetaWeblog<MetaWeblogService>();
 
-var azureOpenAi = new AzureOpenAIClient(new Uri(""), new ApiKeyCredential(""));
-var chatClient = azureOpenAi.GetChatClient("gpt-4o-mini").AsIChatClient();
+var openAIModel = builder.Configuration["OpenAI:Model"];
+var openAIKey = builder.Configuration["OpenAI:ApiKey"];
+var openAIEndpoint = builder.Configuration["OpenAI:Endpoint"];
 
+if (string.IsNullOrWhiteSpace(openAIModel) ||
+    string.IsNullOrWhiteSpace(openAIKey) ||
+    string.IsNullOrWhiteSpace(openAIEndpoint))
+{
+    throw new InvalidOperationException("Azure OpenAI configuration is missing. Please check appsettings.json or environment variables.");
+}
+
+var azureClient = new AzureOpenAIClient(
+    new Uri(openAIEndpoint),
+    new AzureKeyCredential(openAIKey));
+
+var chatClient = azureClient.GetChatClient(openAIModel).AsIChatClient();
+
+// Register chat client for dependency injection
 builder.Services.AddChatClient(chatClient).UseFunctionInvocation().UseLogging();
+
+// Register content processing service
+builder.Services.AddScoped<IContentProcessingService, ContentProcessingService>();
 
 // Progressive Web Apps https://github.com/madskristensen/WebEssentials.AspNetCore.ServiceWorker
 builder.Services.AddProgressiveWebApp(

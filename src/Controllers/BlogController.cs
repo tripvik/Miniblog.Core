@@ -17,7 +17,7 @@ using System.Xml;
 
 using WebEssentials.AspNetCore.Pwa;
 
-public partial class BlogController(IBlogService blog, IOptionsSnapshot<BlogSettings> settings, WebManifest manifest, IChatClient chatClient) : Controller
+public partial class BlogController(IBlogService blog, IOptionsSnapshot<BlogSettings> settings, WebManifest manifest, IContentProcessingService contentProcessingService) : Controller
 {
     [Route("/blog/comment/{postId}")]
     [HttpPost]
@@ -234,10 +234,44 @@ public partial class BlogController(IBlogService blog, IOptionsSnapshot<BlogSett
     {
         if (!this.ModelState.IsValid)
         {
+            // Provide categories and tags data for the edit view
+            var allCategories = await blog.GetCategories().ToListAsync();
+            allCategories.Sort();
+            this.ViewData[Constants.AllCats] = allCategories;
+
+            var allTags = await blog.GetTags().ToListAsync();
+            allTags.Sort();
+            this.ViewData[Constants.AllTags] = allTags;
+            
             return this.View(nameof(Edit), post);
         }
 
         ArgumentNullException.ThrowIfNull(post);
+
+        // Check for PII if the post is being published
+        if (post.IsPublished)
+        {
+            var piiResult = await contentProcessingService.DetectPiiAsync(post.Content);
+            if (piiResult.ContainsPii)
+            {
+                // Add model error and return to edit view
+                this.ModelState.AddModelError("Content", "Content contains personally identifiable information (PII) and cannot be published. Please review and remove PII before publishing.");
+                
+                // Store PII detection result in TempData to show in the view
+                TempData["PiiDetectionResult"] = System.Text.Json.JsonSerializer.Serialize(piiResult);
+                
+                // Provide categories and tags data for the edit view
+                var allCategories = await blog.GetCategories().ToListAsync();
+                allCategories.Sort();
+                this.ViewData[Constants.AllCats] = allCategories;
+
+                var allTags = await blog.GetTags().ToListAsync();
+                allTags.Sort();
+                this.ViewData[Constants.AllTags] = allTags;
+                
+                return this.View(nameof(Edit), post);
+            }
+        }
 
         var existing = await blog.GetPostById(post.ID).ConfigureAwait(false) ?? post;
         var existingPostWithSameSlug = await blog.GetPostBySlug(existing.Slug).ConfigureAwait(true);
@@ -276,6 +310,26 @@ public partial class BlogController(IBlogService blog, IOptionsSnapshot<BlogSett
         await blog.SavePost(existing).ConfigureAwait(false);
 
         return this.Redirect(post.GetEncodedLink());
+    }
+
+    [Route("/blog/process-content")]
+    [HttpPost, Authorize]
+    public async Task<IActionResult> ProcessContent([FromBody] string content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return BadRequest("Content cannot be empty");
+        }
+
+        try
+        {
+            var result = await contentProcessingService.ProcessContentAsync(content);
+            return Json(result);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest($"Error processing content: {ex.Message}");
+        }
     }
 
     [GeneratedRegex("data:[^/]+/(?<ext>[a-z]+);base64,(?<base64>.+)", RegexOptions.IgnoreCase, "en-US")]

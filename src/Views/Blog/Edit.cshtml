@@ -5,10 +5,81 @@
     var host = Context.Request.Host.ToString();
     var allCats = ViewData[Constants.AllCats] as List<string> ?? new List<string>();
     var allTags = ViewData[Constants.AllTags] as List<string> ?? new List<string>();
+    
+    // Check for PII detection result from TempData
+    string? piiResultJson = TempData["PiiDetectionResult"] as string;
+    Miniblog.Core.Models.PiiDetectionResult? piiResult = null;
+    if (!string.IsNullOrEmpty(piiResultJson))
+    {
+        try
+        {
+            piiResult = System.Text.Json.JsonSerializer.Deserialize<Miniblog.Core.Models.PiiDetectionResult>(piiResultJson);
+        }
+        catch { /* Ignore deserialization errors */ }
+    }
 }
 
 @section Head {
     <link rel="stylesheet" href="~/css/admin.scss" />
+    <style>
+        .content-processing {
+            margin: 10px 0;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        
+        .processing-btn {
+            background-color: #007acc;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        
+        .processing-btn:hover {
+            background-color: #005a9e;
+        }
+        
+        .processing-btn:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .pii-warning {
+            background-color: #fff3cd;
+            border: 1px solid #ffeaa7;
+            border-radius: 4px;
+            padding: 12px;
+            margin: 10px 0;
+            color: #856404;
+        }
+        
+        .pii-item {
+            margin: 5px 0;
+            padding: 5px;
+            background-color: #f8f9fa;
+            border-left: 3px solid #dc3545;
+        }
+        
+        .spinner {
+            display: none;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #f3f3f3;
+            border-top: 2px solid #007acc;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+    </style>
+    <style>
+        @@keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
 }
 
     <form method="post" id="edit" class="container" asp-controller="Blog" asp-action="UpdatePost">
@@ -54,6 +125,25 @@
         <span class="desc" id="desc_excerpt">A brief description of the content of the post</span>
         <br />
 
+        <label asp-for="@Model.Content" class="label">Content</label>
+        
+        @if (piiResult != null && piiResult.ContainsPii)
+        {
+            <div class="pii-warning">
+                <strong>⚠️ PII Detected!</strong> The following personally identifiable information was found in your content. Please remove it before publishing:
+                @foreach (var piiItem in piiResult.DetectedPii)
+                {
+                    <div class="pii-item">
+                        <strong>@piiItem.Type:</strong> @piiItem.Value
+                        @if (!string.IsNullOrEmpty(piiItem.Description))
+                        {
+                            <br /><small>@piiItem.Description</small>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        
         <textarea asp-for="@Model.Content" rows="20" aria-label="Content">@Model.Content</textarea>
         <br />
 
@@ -69,6 +159,6 @@
     </form>
 
 @section Scripts {
-    <script src="//@host/lib/tinymce/tinymce.min.js"></script> @*with enabled CDN tinymce is not able to find some files*@
+    <script src="//@host/lib/tinymce/tinymce.min.js"></script> @* with enabled CDN tinymce is not able to find some files *@
     <script src="~/js/admin.js" async></script>
 }
